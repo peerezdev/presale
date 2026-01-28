@@ -243,7 +243,7 @@ contract Presale is Ownable {
     }
 
 
-    function getCurrentPhase() public view returns (uint256) {
+    function getCurrentPhase() internal view returns (uint256) {
         for (uint256 _i = 0; _i < phases.length; _i++) {
             if (block.timestamp >= phases[_i].startTime && block.timestamp <= phases[_i].endTime && !phases[_i].deleted) {
                 return _i;
@@ -260,24 +260,19 @@ contract Presale is Ownable {
         }
     }
 
-    function getEtherPrice() internal view returns (uint256) {
-        uint256 _price = IAggregator(aggregatorAddress).latestRound();
-        uint8 _decimals = IAggregator(aggregatorAddress).decimals();
-        _price = _price * (10 ** (18 - _decimals));
+    function getEtherPrice() public view returns (uint256) {
+        (,int256 _price,,,) = IAggregator(aggregatorAddress).latestRoundData();
         require(_price > 0, "Invalid price");
-        return _price;
+
+        uint8 _decimals = IAggregator(aggregatorAddress).decimals();
+        uint256 _priceFinal = uint256(_price) * (10 ** (18 - _decimals));
+        return _priceFinal;
     }
 
     function changeTreasury(address _newTreasury) external onlyOwner() {
         require(_newTreasury != address(0), "Invalid address");
         treasury = _newTreasury;
     }
-
-    // function getUserWhitelisted(uint256 _id, address _user) public view returns (bool) {
-    //     require(_id < phases.length, "The phase does not exist");
-    //     require(phases[_id].useWhitelist, "This phase does not use whitelist");
-    //     return whitelistPhases[_id][_user];
-    // }
 
     function addToWhitelist(uint256 _id, address _user) public onlyOwner() {
         require(_id < phases.length, "The phase does not exist");
@@ -359,7 +354,7 @@ contract Presale is Ownable {
             revert MaxPurchaseExceeded(_amount, _phase.maxPurchase - _userPurchaseCurrentPhase);
         }
 
-        uint256 _tokenAmountToReceive = _amount * 1e6 / _phase.price;
+        uint256 _tokenAmountToReceive = _amount * 1e18 / _phase.price;
 
         if (_phase.soldTokens + _tokenAmountToReceive > _phase.maxTokens) {
             revert MaxTokensPerPhaseSurpassed(_tokenAmountToReceive, _phase.maxTokens - _phase.soldTokens);

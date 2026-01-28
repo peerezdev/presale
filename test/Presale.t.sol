@@ -7,6 +7,7 @@ import {console} from "../lib/forge-std/src/console.sol";
 import {Presale} from "../src/Presale.sol";
 import {ERC20} from "../lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {IAggregator} from "../src/interfaces/IAggregator.sol";
 
 contract MockTokenPresale is ERC20 {
     constructor() ERC20("MockTokenPS", "MTPS") {}
@@ -684,6 +685,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableNotEnoughAllowance() external {
         vm.startPrank(deployer);
         addPhaseOne();
@@ -699,6 +701,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableNotEnoughBalance() external {
         vm.startPrank(deployer);
         addPhaseOne();
@@ -717,6 +720,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableNotWhitelisted() external {
         vm.startPrank(deployer);
         addPhaseOne();
@@ -735,6 +739,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableInsufficientAmount() external {
         vm.startPrank(deployer);
         addPhaseTwo();
@@ -754,6 +759,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableMaxPurchaseExceeded() external {
         vm.startPrank(deployer);
         addPhaseTwo();
@@ -773,6 +779,7 @@ contract PresaleTest is Test {
 
         vm.stopPrank();
     }
+
     function testBuyTokensWithStableMaxTokensPerPhaseSurpassed() external {
         vm.startPrank(deployer);
         addPhaseOne();
@@ -784,12 +791,313 @@ contract PresaleTest is Test {
 
         vm.startPrank(randomUserWithUsdc);
         uint256 _balance = IERC20(usdc).balanceOf(randomUserWithUsdc);
-        console.log(_balance);
 
         IERC20(usdc).approve(address(presale), _balance);
 
         vm.expectRevert();
         presale.buyTokensWithStable(usdc, 1000 * 1e6, 0);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithStableSuccess() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUserWithUsdc);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase1 = presale.getPhase(0);
+        vm.warp(_phase1.startTime);
+
+        vm.startPrank(randomUserWithUsdc);
+        uint256 _balanceUserUsdcBefore = IERC20(usdc).balanceOf(randomUserWithUsdc);
+        uint256 _balanceDeveloperUsdcBefore = IERC20(usdc).balanceOf(presale.DEVELOPER());
+        uint256 _balanceTreasuryUsdcBefore = IERC20(usdc).balanceOf(presale.treasury());
+        uint256 _tokensToClaimBefore = presale.userTotalTokensToClaim(randomUserWithUsdc);
+        assert(_tokensToClaimBefore == 0);
+
+        uint256 _balanceToBuy = 999 * 1e6;
+        uint256 _expectedTokens = _balanceToBuy * 10 ** (18 - 6) * 1e18 / _phase1.price;
+        IERC20(usdc).approve(address(presale), _balanceToBuy);
+
+        presale.buyTokensWithStable(usdc, _balanceToBuy, 0);
+
+
+        uint256 _balanceUserUsdcAfter = IERC20(usdc).balanceOf(randomUserWithUsdc);
+        uint256 _balanceDeveloperUsdcAfter = IERC20(usdc).balanceOf(presale.DEVELOPER());
+        uint256 _balanceTreasuryUsdcAfter = IERC20(usdc).balanceOf(presale.treasury());
+        assert(_balanceUserUsdcBefore - _balanceUserUsdcAfter == _balanceToBuy);
+        assert(_balanceDeveloperUsdcAfter == _balanceDeveloperUsdcBefore + _balanceToBuy * presale.FEETODEVELOPER() / 1000);
+        assert(_balanceTreasuryUsdcAfter == _balanceTreasuryUsdcBefore + _balanceToBuy - _balanceToBuy * presale.FEETODEVELOPER() / 1000);
+
+        uint256 _tokensToClaimAfter = presale.userTotalTokensToClaim(randomUserWithUsdc);
+        assert(_tokensToClaimAfter == _expectedTokens);
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherNoPhases() external {
+        vm.startPrank(randomUserWithUsdc);
+        vm.expectRevert("No phases to buy");
+        presale.buyTokensWithEther(0);
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherNoActivePhase() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        addPhaseTwo();
+        vm.roll(blockToUse);
+        vm.stopPrank();
+
+        vm.startPrank(randomUserWithUsdc);
+        vm.expectRevert();
+        presale.buyTokensWithEther(1);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherNotExpectedPhase() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        addPhaseTwo();
+        vm.stopPrank();
+
+        Presale.Phase memory _phase1 = presale.getPhase(0);
+        vm.warp(_phase1.startTime);
+
+        vm.startPrank(randomUserWithUsdc);
+        vm.expectRevert();
+        presale.buyTokensWithEther(1);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherNotWhitelisted() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+
+        vm.startPrank(randomUserWithUsdc);
+
+        vm.expectRevert("Not whitelisted");
+        presale.buyTokensWithEther(0);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherInsufficientAmount() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUserWithUsdc);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+        vm.deal(randomUserWithUsdc, 1 ether);
+
+        vm.startPrank(randomUserWithUsdc);
+
+        uint256 _amountToBuy = 0.00001 ether;
+        vm.expectRevert();
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherMaxPurchaseExceeded() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUserWithUsdc);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+        vm.deal(randomUserWithUsdc, 1 ether);
+
+        vm.startPrank(randomUserWithUsdc);
+
+        uint256 _amountToBuy = 0.5 ether;
+        vm.expectRevert();
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherMaxTokensPerPhaseSurpassed() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUserWithUsdc);
+        presale.addToWhitelist(0, randomUser);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+        vm.deal(randomUserWithUsdc, 1 ether);
+        vm.deal(randomUser, 1 ether);
+        uint256 _amountToBuy = 0.2 ether;
+
+        vm.startPrank(randomUser);
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+        vm.stopPrank();
+
+
+        vm.startPrank(randomUserWithUsdc);
+        vm.expectRevert();
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+        vm.stopPrank();
+    }
+
+    function testBuyTokensWithEtherSuccess() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUserWithUsdc);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+        vm.deal(randomUserWithUsdc, 1 ether);
+
+        uint256 _balanceEtherUserBefore = randomUserWithUsdc.balance;
+        uint256 _balanceEtherDeveloperBefore = presale.DEVELOPER().balance;
+        uint256 _balanceEtherTreasuryBefore = presale.treasury().balance;
+        uint256 _tokensToClaimBefore = presale.userTotalTokensToClaim(randomUserWithUsdc);
+        assert(_tokensToClaimBefore == 0);
+
+        vm.startPrank(randomUserWithUsdc);
+
+        uint256 _amountToBuy = 0.1 ether;
+        uint256 _etherPrice = presale.getEtherPrice();
+        uint256 _expectedTokens = _amountToBuy * _etherPrice / _phase.price;
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+
+        uint256 _balanceEtherUserAfter = randomUserWithUsdc.balance;
+        uint256 _balanceEtherDeveloperAfter = presale.DEVELOPER().balance;
+        uint256 _balanceEtherTreasuryAfter = presale.treasury().balance;
+
+        assert(_balanceEtherUserBefore - _balanceEtherUserAfter == _amountToBuy);
+        assert(_balanceEtherDeveloperAfter == _balanceEtherDeveloperBefore + _amountToBuy * presale.FEETODEVELOPER() / 1000);
+        assert(_balanceEtherTreasuryAfter == _balanceEtherTreasuryBefore + _amountToBuy - _amountToBuy * presale.FEETODEVELOPER() / 1000);
+
+        uint256 _tokensToClaimAfter = presale.userTotalTokensToClaim(randomUserWithUsdc);
+        assert(_tokensToClaimAfter == _expectedTokens);
+
+        vm.stopPrank();
+    }
+
+    function testClaimSaleHasNotStarted() external {
+        vm.startPrank(randomUser);
+        vm.deal(randomUser, 1 ether);
+        vm.expectRevert("The sale has not started yet");
+        presale.claim();
+        vm.stopPrank();
+    }
+
+    function testClaimTheSaleHasNotEnded() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+
+        vm.startPrank(randomUser);
+        vm.deal(randomUser, 1 ether);
+        vm.expectRevert("The sale has not ended");
+        presale.claim();
+        vm.stopPrank();
+    }
+
+    function testClaimNothingToClaim() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.endTime + 1);
+
+        vm.startPrank(randomUser);
+        vm.deal(randomUser, 1 ether);
+        vm.expectRevert("Nothing to claim");
+        presale.claim();
+        vm.stopPrank();
+    }
+
+    function testClaimNotEnoughTokensInContract() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUser);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+
+        vm.startPrank(randomUser);
+        vm.deal(randomUser, 1 ether);
+        presale.buyTokensWithEther{value: 0.1 ether}(0);
+        vm.stopPrank();
+
+        uint256 _contractTokenBalance = IERC20(tokenToSell).balanceOf(address(presale));
+
+        vm.startPrank(deployer);
+        presale.withdrawEmergency(_contractTokenBalance - 500);
+        vm.stopPrank();
+
+        assert(IERC20(tokenToSell).balanceOf(address(presale)) == 500);
+
+        vm.startPrank(randomUser);
+        vm.warp(presale.endTimeSale() + 1);
+        vm.expectRevert("Not enough tokens to claim in the contract");
+        presale.claim();
+        vm.stopPrank();
+    }
+
+    function testClaimSuccess() external {
+        vm.startPrank(deployer);
+        addPhaseOne();
+        presale.addToWhitelist(0, randomUser);
+        vm.stopPrank();
+
+        Presale.Phase memory _phase = presale.getPhase(0);
+        vm.warp(_phase.startTime);
+
+        uint256 _amountToBuy = 0.1 ether;
+        uint256 _etherPrice = presale.getEtherPrice();
+        uint256 _expectedTokens = _amountToBuy * _etherPrice / _phase.price;
+
+        uint256 _userTokenBalanceBefore = IERC20(tokenToSell).balanceOf(randomUser);
+        assert(_userTokenBalanceBefore == 0);
+
+        vm.startPrank(randomUser);
+        vm.deal(randomUser, 1 ether);
+        presale.buyTokensWithEther{value: _amountToBuy}(0);
+
+        vm.warp(presale.endTimeSale() + 1);
+        presale.claim();
+
+        uint256 _userTokenBalanceAfter = IERC20(tokenToSell).balanceOf(randomUser);
+        assert(_userTokenBalanceAfter == _expectedTokens);
+        assert(presale.userTotalTokensToClaim(randomUser) == 0);
+        vm.stopPrank();
+    }
+
+    function testWithdrawEmergencyNotEnoughTokens() external {
+        vm.startPrank(deployer);
+        vm.expectRevert("Not enough tokens to withdraw in the contract");
+        presale.withdrawEmergency(amountTokenToFund + 1);
+        vm.stopPrank();
+    }
+
+    function testWithdrawSuccess() external {
+        vm.startPrank(deployer);
+        uint256 _contractTokenBalanceBefore = IERC20(tokenToSell).balanceOf(address(presale));
+
+        uint256 _amountToWithdraw = 500 * 1e18;
+        presale.withdrawEmergency(_amountToWithdraw);
+        uint256 _contractTokenBalanceAfter = IERC20(tokenToSell).balanceOf(address(presale));
+        assert(_contractTokenBalanceBefore - _contractTokenBalanceAfter == _amountToWithdraw);
 
         vm.stopPrank();
     }
